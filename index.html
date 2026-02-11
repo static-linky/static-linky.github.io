@@ -1,0 +1,329 @@
+<!--
+
+Código fonte do supabase (Sim, só isso)
+
+create table public.pages (
+  name character varying(64) not null,
+  url character varying(128) not null,
+  owner uuid not null default auth.uid (),
+  constraint pages_pkey primary key (name),
+  constraint owner_fk foreign KEY (owner) references auth.users (id),
+  constraint name_check check (
+    (
+      (name)::text ~ '^([a-zA-Z]{3,}-){4}[a-zA-Z]{3,}$'::text
+    )
+  ),
+  constraint url_check check (((url)::text ~ '^https?:\/\/[^\/]+$'::text))
+) TABLESPACE pg_default;
+
+alter table "public"."pages" enable row level security;
+
+create policy "Allow everyone to read pages" on "public"."pages" to public using (true);
+create policy "Owners can delete their pages" on "public"."pages" to public using ((auth.uid() = owner));
+create policy "Owners can update their URL" on "public"."pages" to public using ((auth.uid() = owner)) with check ((auth.ui);
+create policy "Users can insert pages" on "public"."pages" to public with check ((auth.uid() IS NOT NULL));
+-->
+
+<!--
+Esse truque funciona porque serviços de hospedagem estática permitem customizar páginas de erro 404
+então quando o usuário tenta acessar qualquer subpágina em como https://static-linky.pages.dev/TvP-VlXGO-AJzM-YWvKq-uQYCcv
+que não seja index.html, 404.html ou , 404-page.html, ele cai em 404-page.html
+
+Porém a graça é que a URL não muda então 404-page.html extrai o caminho acessado da URL (TvP-VlXGO-AJzM-YWvKq-uQYCcv), busca na tabela
+Subabase acima e se a página existir, redireciona para o link citado via GET
+-->
+
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gerador de links estáticos para tunelamento</title>
+
+<style>
+body {
+  font-family: Arial, sans-serif;
+  background: #f6f8fa;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  color: #24292f;
+}
+
+.card {
+  background: #ffffff;
+  padding: 30px;
+  border-radius: 16px;
+  box-shadow: 0 8px 24px rgba(140, 149, 159, 0.2);
+  max-width: 600px;
+  width: 100%;
+  margin: 24px;
+}
+
+h2 {
+  text-align: center;
+  margin-bottom: 20px;
+}
+
+input {
+  width: 100%;
+  padding: 12px;
+  margin-top: 12px;
+  border-radius: 6px;
+  border: 1px solid #d0d7de;
+  background: #fafbfc;
+  color: #24292f;
+}
+
+input.invalid {
+  border-color: #d73a49;
+}
+
+button {
+  width: 100%;
+  padding: 12px;
+  margin-top: 18px;
+  border: none;
+  border-radius: 6px;
+  background: #238636;
+  color: white;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #2ea043;
+}
+
+.switch {
+  margin-top: 15px;
+  text-align: center;
+  font-size: 14px;
+  cursor: pointer;
+  color: #0969da;
+}
+
+.msg {
+  margin-top: 18px;
+  color: #24292f;
+}
+
+.codeblock {
+  background: #f6f8fa;
+  padding: 15px;
+  border-radius: 12px;
+  overflow: auto;
+  font-family: monospace;
+  font-size: 13px;
+  white-space: pre;
+  margin-top: 15px;
+  border: 1px solid #d0d7de;
+}
+
+.titleCurl {
+  margin-top: 18px;
+  font-weight: bold;
+  color: #57606a;
+}
+
+.how {
+  background: #f6f8fa;
+  border: 1px solid #d0d7de;
+  padding: 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  margin-bottom: 18px;
+  color: #24292f;
+}
+
+.how b { color: #0969da; }
+.how p { margin: 8px 0; }
+</style>
+</head>
+
+<body>
+
+<div class="card">
+  <h2 id="titulo">Login</h2>
+
+  <div class="how" id="info">
+    <b>Sobre esta aplicação:</b>
+    <ul>
+      <li>Permite criar links permanentes para URLs mutáveis no Supabase.</li>
+      <li>Cada página possui <b>nome único</b> e uma <b>URL</b> válida.</li>
+      <li>O campo <b>owner</b> identifica o criador.</li>
+      <li>Políticas de segurança:
+        <ul>
+          <li>Qualquer pessoa pode <b>ler</b> páginas.</li>
+          <li>Somente o <b>proprietário</b> pode atualizar/deletar.</li>
+          <li>Qualquer usuário autenticado pode <b>inserir</b> páginas.</li>
+        </ul>
+      </li>
+      <li>Após login, comandos cURL são gerados automaticamente.</li>
+    </ul>
+    <b>Nota:</b>
+    <p>Use esta ferramenta por sua conta e risco.</p>
+  </div>
+
+  <!-- LOGIN/CADASTRO -->
+  <div id="authForm">
+    <input id="username" placeholder="Usuário (ex: joao)">
+    <input id="password" type="password" placeholder="Senha">
+    <button id="btnAction">Entrar</button>
+    <div class="switch" id="switchMode">Não tem conta? Cadastre-se</div>
+  </div>
+
+  <!-- PÓS LOGIN: Geração de cURL -->
+  <div id="curlForm" style="display:none;">
+    <input id="pageName" placeholder="Nome da página (ex: home)">
+    <p>Dica, você pode usar o seguinte comando para gerar um nome válido:</p>
+<pre style="background-color:#f6f8fa; color:#24292e; padding:10px; border-radius:6px; font-family:Consolas,Monaco,monospace; font-size:14px;">
+<span style="color:#005cc5;">for</span> i in {1..5}; <span style="color:#005cc5;">do</span> len=<span style="color:#6f42c1;">$((RANDOM%5+3))</span>; <span style="color:#6a737d;"># comprimento entre 3 e 7</span>
+  tr -dc '<span style="color:#d73a49;">a-zA-Z</span>' < /dev/urandom | head -c <span style="color:#6f42c1;">$len</span>; 
+  [[ <span style="color:#6f42c1;">$i</span> -lt 5 ]] && <span style="color:#005cc5;">echo</span> -n "-"; 
+<span style="color:#005cc5;">done</span>;<span style="color:#005cc5;">echo</span>
+</pre>
+    <input id="pageUrl" placeholder="URL da página (ex: https://exemplo.com)">
+
+    <div class="msg" id="msg"></div>
+    <div class="titleCurl">UPSERT PAGE</div>
+    <div class="codeblock"><code id="curlUpsert"></code></div>
+    <div class="titleCurl">DELETE PAGE</div>
+    <div class="codeblock"><code id="curlDelete"></code></div>
+    <div class="titleCurl">ACESS PAGE</div>
+    <div class="codeblock"><code id="browserAccess"></code></div>
+  </div>
+</div>
+
+<script type="module">
+import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js/+esm"
+
+const SUPABASE_URL = "https://laqlhycvzpliwvgyysva.supabase.co";
+const SUPABASE_KEY = "sb_publishable_Dx3QN93Beg6_7fC9FUdHyg_3SHR_XT2";
+
+const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+let modo = "login";
+let token = null;
+
+const titulo = document.getElementById("titulo");
+const switchMode = document.getElementById("switchMode");
+const msg = document.getElementById("msg");
+
+const authForm = document.getElementById("authForm");
+const curlForm = document.getElementById("curlForm");
+const inputPageName = document.getElementById("pageName");
+const inputPageUrl = document.getElementById("pageUrl");
+const codeUpsert = document.getElementById("curlUpsert");
+const codeDelete = document.getElementById("curlDelete");
+const browserAccess = document.getElementById("browserAccess");
+
+switchMode.onclick = () => {
+  if (modo === "login") {
+    modo = "cadastro";
+    titulo.innerText = "Cadastro";
+    switchMode.innerText = "Já tem conta? Fazer login";
+    document.getElementById("btnAction").innerText = "Cadastrar";
+  } else {
+    modo = "login";
+    titulo.innerText = "Login";
+    switchMode.innerText = "Não tem conta? Cadastre-se";
+    document.getElementById("btnAction").innerText = "Entrar";
+  }
+  msg.innerHTML = "";
+}
+
+/* ===== CURL GENERATORS ===== */
+function gerarCurlUpsert(name, url) {
+  return `
+<span style="color:#005cc5;">curl</span> -X <span style="color:#d73a49;">POST</span> "<span style="color:#032f62;">https://laqlhycvzpliwvgyysva.supabase.co/rest/v1/pages</span>" \\<br>
+  -H "<span style="color:#6f42c1;">apikey: ${SUPABASE_KEY}</span>" \\<br>
+  -H "<span style="color:#6f42c1;">Authorization: Bearer ${token}</span>" \\<br>
+  -H "<span style="color:#6f42c1;">Content-Type: application/json</span>" \\<br>
+  -H "<span style="color:#6f42c1;">Prefer: resolution=merge-duplicates</span>" \\<br>
+  -d '<span style="color:#d73a49;">{
+    "name": "${name}",
+    "url": "${url}"
+  }</span>'
+
+  
+  `;
+}
+
+function gerarCurlDelete(name) {
+  return `<span style="color:#005cc5;">curl</span> -X <span style="color:#d73a49;">DELETE</span> "<span style="color:#032f62;">https://laqlhycvzpliwvgyysva.supabase.co/rest/v1/pages?name=eq.${name}</span>" \\<br>
+  -H "<span style="color:#6f42c1;">apikey: ${SUPABASE_KEY}</span>" \\
+  -H "<span style="color:#6f42c1;">Authorization: Bearer ${token}</span>"
+`;
+}
+
+/* ===== Atualizar cURLs em tempo real ===== */
+function atualizarCurls() {
+  const name = inputPageName.value.trim();
+  const url = inputPageUrl.value.trim();
+  let valid = true;
+
+  // validações simples
+  if (!name || name.length < 3) { inputPageName.classList.add('invalid'); valid=false; } 
+  else { inputPageName.classList.remove('invalid'); }
+
+  const urlPattern = /^https?:\/\/[^\s]+$/i;
+  if (!url || !urlPattern.test(url)) { inputPageUrl.classList.add('invalid'); valid=false; } 
+  else { inputPageUrl.classList.remove('invalid'); }
+
+  if (!valid || !token) {
+    codeUpsert.innerHTML = "";
+    codeDelete.innerHTML = "";
+    return;
+  }
+
+  codeUpsert.innerHTML = gerarCurlUpsert(name, url);
+  codeDelete.innerHTML = gerarCurlDelete(name);
+
+  browserAccess.innerHTML = `
+    <a class="c-cmd" href="https://static-linky.pages.dev/${name}">https://static-linky.pages.dev/p?${name}</a><br>
+    <a class="c-cmd" href="https://static-linky.pages.dev/${name}">https://static-linky.github.io/${name}</a><br>
+  `;
+}
+
+inputPageName.addEventListener('input', atualizarCurls);
+inputPageUrl.addEventListener('input', atualizarCurls);
+
+/* ===== AUTH FLOW ===== */
+document.getElementById("btnAction").onclick = async () => {
+  const username = document.getElementById("username").value.trim();
+  const password = document.getElementById("password").value;
+
+  if (!username || !password) {
+    msg.innerText = "Preencha tudo";
+    return;
+  }
+
+  const emailFake = username + "@a.b";
+
+  if (modo === "cadastro") {
+    msg.innerText = "Criando conta...";
+    const { error: signUpError } = await supabase.auth.signUp({ email: emailFake, password });
+    if (signUpError) { msg.innerText = signUpError.message; return; }
+  }
+
+  msg.innerText = "Entrando...";
+  const { data, error } = await supabase.auth.signInWithPassword({ email: emailFake, password });
+  if (error) { msg.innerText = error.message; return; }
+
+  token = data.session.access_token;
+
+  // mostrar form de cURL e esconder auth
+  authForm.style.display = "none";
+  curlForm.style.display = "block";
+  titulo.style.display = "none";
+  info.style.display = "none";
+  msg.innerText = "Login OK ✅";
+
+  atualizarCurls();
+}
+</script>
+
+</body>
+</html>

@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Resolver Page</title>
+
+<style>
+body {
+  background: #020617;
+  color: white;
+  font-family: Arial, sans-serif;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100vh;
+}
+
+.box {
+  background: #0f172a;
+  padding: 30px;
+  border-radius: 14px;
+  text-align: center;
+  width: 420px;
+}
+
+small {
+  color: #94a3b8;
+}
+</style>
+</head>
+
+<body>
+
+<div class="box">
+  <h1 id="heading">Carregando...</h1>
+  <small id="status"></small>
+</div>
+
+<script>
+const SUPABASE_URL = "https://laqlhycvzpliwvgyysva.supabase.co"
+const SUPABASE_KEY = "sb_publishable_Dx3QN93Beg6_7fC9FUdHyg_3SHR_XT2"
+
+const heading = document.getElementById("heading")
+const status = document.getElementById("status")
+
+async function resolverPath() {
+  const path = location.href.split("?")[1];
+
+  heading.innerText = path
+  status.innerText = "Buscando no Supabase..."
+
+  try {
+
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/pages?name=eq.${encodeURIComponent(path)}&select=url`,
+      {
+        headers: {
+          apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${SUPABASE_KEY}`
+        }
+      }
+    )
+
+    if (!res.ok) throw new Error("Erro HTTP")
+
+    const data = await res.json()
+
+    if (!data || data.length === 0) {
+      status.innerText = "Página não encontrada"
+      return
+    }
+
+    const url = data[0].url
+
+    status.innerText = "Redirecionando..."
+
+    setTimeout(() => {
+      window.location.href = url
+    }, 200)
+
+  } catch (err) {
+    console.error(err)
+    status.innerText = "Erro ao buscar página"
+  }
+}
+
+resolverPath()
+</script>
+
+</body>
+</html>
